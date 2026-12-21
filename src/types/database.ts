@@ -122,6 +122,33 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_food_log_mutations_v2: {
+        Args: { p_mutations: Json }
+        Returns: Database["public"]["Tables"]["food_logs"]["Row"][]
+        SetofOptions: {
+          from: "*"
+          to: "food_logs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      move_food_log_meal_v2: {
+        Args: {
+          p_id: string
+          p_mutation_id: string
+          p_expected_revision: number
+          p_meal_type: string
+        }
+        Returns: Json
+      }
+      pull_food_log_changes_v2: {
+        Args: {
+          p_after_revision?: number
+          p_page_size?: number
+          p_watermark?: number
+        }
+        Returns: Json
+      }
       apply_food_log_mutations: {
         Args: { p_mutations: Json }
         Returns: {

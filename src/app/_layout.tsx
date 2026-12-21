@@ -151,6 +151,7 @@ function AppNavigator() {
         </Stack.Protected>
 
         <Stack.Protected
+          redirectTo={session && recoveryState === "idle" ? (onboardingStatus === "required" ? "/health-profile" : "/dashboard") : undefined}
           guard={
             !session &&
             (recoveryState === "idle" || recoveryState === "completed")

@@ -48,7 +48,7 @@ export default function VerifyEmailScreen() {
   const { verifySignupCode, resendSignupCode } = useAuth();
   const theme = useAppTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<import("react-native").TextInputInstance>(null);
   const verifyInFlightRef = useRef(false);
   const resendInFlightRef = useRef(false);
 

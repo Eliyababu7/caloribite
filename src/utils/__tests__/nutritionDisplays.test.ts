@@ -8,6 +8,8 @@ import * as meal from "../meal";
 import type { FoodLog } from "../../types/food";
 
 const adapters = {
+  "../utils/meal": meal,
+  "../context/FoodLogSyncContext": { useFoodLogBackup: () => ({}) },
   "react-native": { View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
     StyleSheet: { create: (styles: unknown) => styles } },
   "../theme/theme": { useAppTheme: () => ({ colors: {} }) },
@@ -77,7 +79,7 @@ test("dashboard rounds totals and summaries only at render time and preserves ov
     "../context/AuthContext": { useAuth: () => ({ user: { email: "fixture@example.test", user_metadata: {} }, authIdentity: null }) },
     "../context/FoodLogContext": { useFoodLogs: () => ({ foodLogs: logs }) },
     "../context/NutritionTargetsContext": { useNutritionTargets: () => ({ nutritionTargets: targets, hydrationState: "ready" }) },
-    "../utils/date": date, "../utils/diaryRoute": diaryRoute, "../utils/meal": meal,
+    "../utils/date": date, "../utils/diaryRoute": diaryRoute,
     "../utils/confirmAction": { confirmAction: async () => false },
     ...Object.fromEntries(["DiaryCloudBackup", "DateNavigator", "MacroCard", "MealSection", "ProgressBar"]
       .map(name => [`../components/${name}`, { [name]: name }])),
@@ -93,4 +95,23 @@ test("dashboard rounds totals and summaries only at render time and preserves ov
   targets = { ...targets, calories: Infinity }; h.render();
   assert.match(text(h), /Remaining \| Unavailable kcal/);
   assert.doesNotMatch(text(h), /Infinity|NaN/);
+});
+
+test("meal picker is opt-in, excludes the current meal and cancels without writing", async () => {
+  const calls: string[] = [];
+  const h = componentHarness("src/components/FoodCard.tsx", "FoodCard", { food, onDelete: async () => {} }, adapters);
+  assert.equal(h.button("Move Fixture food to meal"), undefined);
+  h.setProps({ onMove: async (meal: string) => { calls.push(meal); return true; } });
+  h.button("Move Fixture food to meal").props.onPress();
+  h.render();
+  assert.equal(h.button("Move Fixture food to Lunch"), undefined);
+  for (const meal of ["Breakfast", "Dinner", "Snack"]) assert.ok(h.button("Move Fixture food to " + meal));
+  h.button("Cancel move").props.onPress();
+  h.render();
+  assert.deepEqual(calls, []);
+  h.button("Move Fixture food to meal").props.onPress();
+  h.render();
+  await h.button("Move Fixture food to Dinner").props.onPress();
+  assert.deepEqual(calls, ["Dinner"]);
+  h.dispose();
 });

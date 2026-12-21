@@ -12,6 +12,7 @@ import { row } from "./syncFixtures";
 import { componentHarness } from "../../foodSearch/__tests__/componentHarness";
 import { createFoodLogStorage, foodLogSyncKey, legacyFoodLogKey } from "../foodLogStorage";
 import * as storageModule from "../foodLogStorage";
+import * as compatibleStorageModule from "../compatibleFoodLogStorage";
 import * as dates from "../../../utils/date";
 
 const input = { foodName: "Meal", calories: 0, protein: 0, carbs: 1.23456789, fat: 0, mealType: "Lunch" };
@@ -108,6 +109,7 @@ test("production storage adapter initializes and mutates with only local depende
     "@react-native-async-storage/async-storage": { __esModule: true, default: localStorage },
     "expo-crypto": { randomUUID },
     "./foodLogStorage": storageModule,
+    "./compatibleFoodLogStorage": compatibleStorageModule,
     "./platformFoodLogCoordination": { foodLogCoordination: nativeFoodLogCoordination },
   };
   const exports: any = {};
