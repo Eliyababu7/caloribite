@@ -28,7 +28,7 @@ export function FoodBarcodeScanner({ onExit }: { onExit: (destination: ScannerEx
   const [requesting, setRequesting] = useState(false);
   const permissionPending = useRef(false);
   const mounted = useRef(true);
-  const heading = useRef<View>(null);
+  const heading = useRef<import("react-native").ViewInstance>(null);
   const [state, setState] = useState(INITIAL_SCANNER_STATE);
   const controller = useMemo(() => createScannerController(foodSearchClient, setState), [foodSearchClient]);
   const [exit, setExit] = useState<ScannerExit | null>(null);

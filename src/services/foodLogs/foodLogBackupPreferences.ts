@@ -27,6 +27,16 @@ export function parseBackupPreference(raw: string | null, userId: string): Backu
   } catch { return disabled(userId); }
 }
 export function createBackupPreferenceStorage(storage: Storage, coordination: FoodLogCoordination = nativeFoodLogCoordination) {
+  function startEnabled<T>(userId: string, isCurrent: () => boolean, dispatch: () => Promise<T>, signal?: AbortSignal) {
+    return protectedWork(userId, async () => {
+      if (!isCurrent()) throw new FoodLogConsentDisabledError();
+      const choice = parseBackupPreference(await storage.getItem(backupPreferenceKey(userId)), userId);
+      if (!isCurrent() || !choice.enabled) throw new FoodLogConsentDisabledError();
+      const response = dispatch();
+      void response.catch(() => {});
+      return { response };
+    }, signal);
+  }
   function protectedWork<T>(userId: string, work: () => Promise<T>, signal?: AbortSignal) {
     const key = backupPreferenceKey(userId);
     const previous = queues.get(key) ?? Promise.resolve();
@@ -52,6 +62,7 @@ export function createBackupPreferenceStorage(storage: Storage, coordination: Fo
     });
   }
   return {
+    startEnabled,
     async read(userId: string, isCurrent: () => boolean) {
       try { return await update(userId, isCurrent); }
       catch { return disabled(userId); }
@@ -70,16 +81,7 @@ export function createBackupPreferenceStorage(storage: Storage, coordination: Fo
       });
     },
     async withEnabled<T>(userId: string, isCurrent: () => boolean, dispatch: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-      const started = await protectedWork(userId, async () => {
-        if (!isCurrent()) throw new FoodLogConsentDisabledError();
-        const choice = parseBackupPreference(await storage.getItem(backupPreferenceKey(userId)), userId);
-        if (!isCurrent() || !choice.enabled) throw new FoodLogConsentDisabledError();
-        // Box the promise: release the consent lock after dispatch, NOT after the response.
-        // A later pause can acquire the lock and abort accepted in-flight work locally.
-        const response = dispatch();
-        void response.catch(() => {}); // May reject before the lock-release continuation runs.
-        return { response };
-      }, signal);
+      const started = await startEnabled(userId, isCurrent, dispatch, signal);
       return started.response;
     },
   };

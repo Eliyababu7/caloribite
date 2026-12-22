@@ -5,7 +5,7 @@ import { parseLocalDateKey } from "../../utils/date";
 export type FoodLogOwner = Readonly<{ userId: string; generation: number }>;
 export type ServerFoodLog = Tables<"food_logs">;
 export type FoodLogSyncFailureKind = "authentication" | "validation" | "conflict" |
-  "database" | "transport" | "malformed" | "storage" | "stale";
+  "database" | "transport" | "malformed" | "storage" | "stale" | "upgrade-required" | "unsupported";
 export class FoodLogSyncError extends Error {
   constructor(public readonly kind: FoodLogSyncFailureKind) {
     super(`Food log synchronization: ${kind}`);
@@ -60,6 +60,7 @@ export function sameFood(a: FoodLog, b: FoodLog): boolean {
     a.protein === b.protein && a.carbs === b.carbs && a.fat === b.fat &&
     a.mealType === b.mealType && a.loggedDate === b.loggedDate && timestampKey(a.createdAt) === timestampKey(b.createdAt);
 }
+export const sameImmutableFood = (a: FoodLog, b: FoodLog) => sameFood({ ...a, mealType: b.mealType }, b);
 export function jsonBytes(value: unknown): number {
   let bytes = 0;
   for (const char of JSON.stringify(value)) {

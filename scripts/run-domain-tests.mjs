@@ -10,6 +10,7 @@ const temporaryDirectory = await mkdtemp(
 );
 
 const sourceFiles = [
+  "src/services/foodLogs/__tests__/compatibility.test.ts",
   "src/services/foodLogs/__tests__/crossTab.test.ts",
   "src/utils/__tests__/formatNutrition.test.ts",
   "src/utils/__tests__/nutritionDisplays.test.ts",
@@ -49,6 +50,7 @@ const sourceFiles = [
 ];
 
 const testFiles = [
+  "src/services/foodLogs/__tests__/compatibility.test.js",
   "src/services/foodLogs/__tests__/crossTab.test.js",
   "src/utils/__tests__/formatNutrition.test.js",
   "src/utils/__tests__/nutritionDisplays.test.js",

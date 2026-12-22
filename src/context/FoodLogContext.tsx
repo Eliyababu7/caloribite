@@ -1,6 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { foodLogStorage } from "../services/foodLogs/localFoodLogStorage";
 import { visibleFoodLogs, type FoodLogEnvelope } from "../services/foodLogs/foodLogStorage";
+import type { FoodLogRecoveryIssue } from "../services/foodLogs/compatibleFoodLogStorage";
 import {
   createContext,
   ReactNode,
@@ -23,9 +24,11 @@ type FoodLogContextType = {
   foodLogs: FoodLog[];
   foodStorageHydrationState: FoodStorageHydrationState;
   foodStorageError: string | null;
+  foodStorageRecovery: FoodLogRecoveryIssue | null;
   isFoodLogMutationPending: boolean;
   retryFoodStorageHydration: () => void;
   addFoodLog: (foodLog: NewFoodLog, loggedDate?: string) => Promise<boolean>;
+  mealRevisions: ReadonlyMap<string, number>;
   deleteFoodLog: (id: string) => Promise<boolean>;
   clearFoodLogsForDate: (loggedDate: string) => Promise<boolean>;
 };
@@ -45,8 +48,19 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
   const currentIdentity = useRef(authIdentity);
   currentIdentity.current = authIdentity;
   const [storedFoodLogs, setStoredFoodLogs] = useState<FoodLog[]>([]);
+  const [mealRevisions, setMealRevisions] = useState(new Map<string, number>());
+  function publishRevisions(envelope: FoodLogEnvelope) {
+    const revisions = new Map<string, number>();
+    if (envelope.compatibility?.v2Confirmed) {
+      for (const entry of envelope.entries) {
+        if (entry.server && !entry.server.deleted_at) revisions.set(entry.food.id, entry.server.server_revision);
+      }
+    }
+    setMealRevisions(revisions);
+  }
   const [loadedUserId, setLoadedUserId] = useState<string | null>(null);
   const [failedUserId, setFailedUserId] = useState<string | null>(null);
+  const [recoveryIssue, setRecoveryIssue] = useState<{ owner: typeof authIdentity; details: FoodLogRecoveryIssue } | null>(null);
   const [, setMutationStateVersion] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
   const loadGeneration = useRef(0);
@@ -64,6 +78,7 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
     setStoredFoodLogs([]);
     setLoadedUserId(null);
     setFailedUserId(null);
+    setRecoveryIssue(null);
     readyUserId.current = null;
     currentFoodLogs.current = [];
 
@@ -78,6 +93,7 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
       if (!isCurrent() || readyUserId.current !== userId || readyIdentity.current !== authIdentity) return;
       const logs = visibleFoodLogs(envelope);
       currentFoodLogs.current = logs;
+      publishRevisions(envelope);
       setStoredFoodLogs(logs);
     });
     const loadSavedFoodLogs = async () => {
@@ -89,6 +105,7 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
           currentFoodLogs.current = loadedFoodLogs;
           readyUserId.current = userId;
           readyIdentity.current = authIdentity;
+          publishRevisions(envelope);
           setStoredFoodLogs(loadedFoodLogs);
           setLoadedUserId(userId);
         }
@@ -101,6 +118,9 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
           setStoredFoodLogs([]);
           setLoadedUserId(null);
           setFailedUserId(userId);
+          if (typeof error === "object" && error !== null && "name" in error && error.name === "FoodLogRecoveryRequiredError" && "recovery" in error) {
+            setRecoveryIssue({ owner, details: error.recovery as FoodLogRecoveryIssue });
+          }
         }
       }
     };
@@ -129,8 +149,9 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
 
   const foodStorageError =
     foodStorageHydrationState === "error"
-      ? FOOD_STORAGE_ERROR_MESSAGE
+      ? recoveryIssue?.owner === authIdentity ? recoveryIssue.details.action : FOOD_STORAGE_ERROR_MESSAGE
       : null;
+  const foodStorageRecovery = foodStorageHydrationState === "error" && recoveryIssue?.owner === authIdentity ? recoveryIssue.details : null;
 
   const currentStorageKey =
     userId === null ? null : userId;
@@ -248,9 +269,11 @@ export function FoodLogProvider({ children }: { children: ReactNode }) {
         foodLogs,
         foodStorageHydrationState,
         foodStorageError,
+        foodStorageRecovery,
         isFoodLogMutationPending,
         retryFoodStorageHydration,
         addFoodLog,
+        mealRevisions: canAccessFoodLogs ? mealRevisions : new Map(),
         deleteFoodLog,
         clearFoodLogsForDate,
       }}

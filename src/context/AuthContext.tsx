@@ -456,7 +456,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (Platform.OS === "web") return;
 
-    const updateAutoRefresh = (state: string) => {
+    const updateAutoRefresh = (state: string | null | undefined) => {
       if (state === "active") {
         supabase.auth.startAutoRefresh();
       } else {

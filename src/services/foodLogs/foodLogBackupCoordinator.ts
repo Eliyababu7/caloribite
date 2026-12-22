@@ -3,6 +3,7 @@ import { FOOD_LOG_BACKUP_EXPLANATION, FoodLogConsentDisabledError, type BackupSt
 import type { createFoodLogStorage, FoodLogEnvelope } from "./foodLogStorage";
 import { FoodLogSyncError, ownerMatches, type FoodLogOwner } from "./foodLogSyncTypes";
 import { synchronizeFoodLogs } from "./foodLogSync";
+import type { createCompatibleFoodLogStorage } from "./compatibleFoodLogStorage";
 import type { FoodLogsRepository } from "../supabase/foodLogsRepository";
 
 export type BackupInput = {
@@ -11,11 +12,13 @@ export type BackupInput = {
 export type BackupSnapshot = {
   available: boolean; enabled: boolean; busy: boolean; status: BackupStatus;
   preferenceError: string | null;
+  conflicts: NonNullable<FoodLogEnvelope["compatibility"]>["conflicts"];
+  pendingMealMoves: NonNullable<FoodLogEnvelope["compatibility"]>["moves"];
 };
 type Dependencies = {
   input: () => BackupInput;
   preferences: ReturnType<typeof createBackupPreferenceStorage>;
-  storage: Pick<ReturnType<typeof createFoodLogStorage>, "update">;
+  storage: Pick<ReturnType<typeof createFoodLogStorage>, "update"> & Partial<Pick<ReturnType<typeof createCompatibleFoodLogStorage>, "dispatchRpc">>;
   repository: (owner: FoodLogOwner, token: string, currentOwner: () => FoodLogOwner | null, signal: AbortSignal) => FoodLogsRepository;
   confirm: (explanation: string) => Promise<boolean>;
   changed: () => void;
@@ -41,6 +44,8 @@ export function createFoodLogBackupCoordinator(deps: Dependencies) {
   let knownOperations = new Set<string>();
   let hasPending = false;
   let changeVersion = 0;
+  let conflicts: BackupSnapshot["conflicts"] = [];
+  let pendingMealMoves: BackupSnapshot["pendingMealMoves"] = [];
   const choiceSource = Symbol("backup-choice");
   let unsubscribePreference: (() => void) | null = null;
   const currentScope = () => !disposed && scope !== null && ownerMatches(deps.input().owner, scope) && deps.input().normal;
@@ -70,15 +75,17 @@ export function createFoodLogBackupCoordinator(deps: Dependencies) {
     const enabled = owned && loaded && preference?.enabled === true;
     return { available: input.rollout, enabled, busy: owned && (choiceBusy || !loaded),
       status: !input.normal || !input.owner ? "sign-in-required" : !input.rollout || !enabled ? "device" : status,
-      preferenceError: owned ? preferenceError : null };
+      preferenceError: owned ? preferenceError : null, conflicts: owned ? conflicts : [], pendingMealMoves: owned ? pendingMealMoves : [] };
   }
   function observe(envelope: FoodLogEnvelope) {
     if (!currentScope() || envelope.userId !== scope!.userId) return;
     changeVersion++;
-    const ids = new Set(envelope.outbox.map(op => op.id));
+    conflicts = envelope.compatibility?.conflicts ?? [];
+    pendingMealMoves = envelope.compatibility?.moves.filter(move => !move.outcome || move.outcome === "conflict" || move.outcome === "missing") ?? [];
+    const ids = new Set([...envelope.outbox.map(op => op.id), ...(envelope.compatibility?.moves.filter(move => !move.outcome).map(move => move.id) ?? [])]);
     const added = [...ids].some(id => !knownOperations.has(id));
     knownOperations = ids;
-    hasPending = ids.size > 0 || envelope.pull.watermark != null;
+    hasPending = ids.size > 0 || envelope.pull.watermark != null || conflicts.length > 0;
     if (!eligible()) return;
     if (!active && hasPending) { status = online === false ? "offline" : "pending"; emit(); }
     if (added && !active) void trigger();
@@ -139,6 +146,20 @@ export function createFoodLogBackupCoordinator(deps: Dependencies) {
           owner: boundRepository.owner,
           apply: batch => authorized(() => boundRepository.apply(batch)),
           pull: (cursor, size, watermark) => authorized(() => boundRepository.pull(cursor, size, watermark)),
+          ...(boundRepository.detectProtocol ? { detectProtocol: () => authorized(() => boundRepository.detectProtocol!()) } : {}),
+          selectProtocol: boundRepository.selectProtocol,
+          setDispatchGuard: boundRepository.setDispatchGuard,
+          startAuthorized: async dispatch => {
+            try { return await deps.preferences.startEnabled(owner.userId, isCurrent, dispatch, controller.signal); }
+            catch (error) {
+              if (error instanceof FoodLogConsentDisabledError) {
+                if (isCurrent()) preferenceChanged();
+                throw new FoodLogSyncError("stale");
+              }
+              throw error;
+            }
+          },
+          ...(boundRepository.move ? { move: intent => authorized(() => boundRepository.move!(intent)) } : {}),
         };
         if (!isCurrent()) return;
         const result = await (deps.synchronize ?? synchronizeFoodLogs)({ repository, storage: deps.storage, owner, currentOwner });
@@ -147,8 +168,10 @@ export function createFoodLogBackupCoordinator(deps: Dependencies) {
         const envelope = await deps.storage.update(owner.userId, isCurrent);
         if (!isCurrent()) return;
         if (beforeRead === changeVersion) {
-          knownOperations = new Set(envelope.outbox.map(op => op.id));
-          hasPending = envelope.outbox.length > 0 || envelope.pull.watermark != null;
+          knownOperations = new Set([...envelope.outbox.map(op => op.id), ...(envelope.compatibility?.moves.filter(move => !move.outcome).map(move => move.id) ?? [])]);
+          conflicts = envelope.compatibility?.conflicts ?? [];
+          pendingMealMoves = envelope.compatibility?.moves.filter(move => !move.outcome || move.outcome === "conflict" || move.outcome === "missing") ?? [];
+          hasPending = knownOperations.size > 0 || envelope.pull.watermark != null || conflicts.length > 0;
         }
         const next = result.status === "paused"
           ? result.kind === "authentication" ? "sign-in-required" : result.kind === "transport" ? "offline" : "failed"
@@ -176,6 +199,8 @@ export function createFoodLogBackupCoordinator(deps: Dependencies) {
       scope = input.normal && input.owner ? { ...input.owner } : null;
       preference = null; loaded = false; choiceBusy = false; choiceVersion++; pendingChoice = null;
       preferenceError = null; status = "device"; knownOperations = new Set(); hasPending = false;
+      conflicts = [];
+      pendingMealMoves = [];
       const owner = scope;
       emit();
       if (!owner) return;

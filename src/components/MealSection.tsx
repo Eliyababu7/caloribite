@@ -7,7 +7,15 @@ import type { FoodLog, MealType } from "../types/food";
 import { FoodCard } from "./FoodCard";
 import { formatCalories } from "../utils/formatNutrition";
 
+import type { BackupSnapshot } from "../services/foodLogs/foodLogBackupCoordinator";
+
 type MealSectionProps = {
+  moveOptions?: {
+    move: (id: string, revision: number, destination: MealType) => Promise<boolean>;
+    revisions: ReadonlyMap<string, number>;
+    pending: BackupSnapshot["pendingMealMoves"];
+    conflicts: BackupSnapshot["conflicts"];
+  };
   mealType: MealType;
   foods: FoodLog[];
   onDeleteFood: (id: string) => Promise<void>;
@@ -18,6 +26,7 @@ export function MealSection({
   mealType,
   foods,
   onDeleteFood,
+  moveOptions,
   mutationPending = false,
 }: MealSectionProps) {
   const theme = useAppTheme();
@@ -47,14 +56,23 @@ export function MealSection({
           <Text style={styles.emptyText}>No food added to this meal.</Text>
         </View>
       ) : (
-        foods.map((food) => (
-          <FoodCard
-            key={food.id}
-            food={food}
-            onDelete={() => onDeleteFood(food.id)}
-            disabled={mutationPending}
-          />
-        ))
+        foods.map((food) => {
+          const revision = moveOptions?.revisions.get(food.id);
+          const pending = moveOptions?.pending.find(item => item.entryId === food.id);
+          const conflict = moveOptions?.conflicts.some(item => item.entryId === food.id) ||
+            pending?.outcome === "conflict" || pending?.outcome === "missing";
+          return (
+            <FoodCard
+              key={food.id}
+              food={food}
+              onDelete={() => onDeleteFood(food.id)}
+              disabled={mutationPending}
+              moveStatus={conflict ? "Sync conflict. Move unavailable." : pending ? "Move pending" : undefined}
+              onMove={moveOptions && revision && !pending && !conflict
+                ? destination => moveOptions.move(food.id, revision, destination) : undefined}
+            />
+          );
+        })
       )}
     </View>
   );

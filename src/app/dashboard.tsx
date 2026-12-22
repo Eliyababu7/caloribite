@@ -15,6 +15,7 @@ import { MacroCard } from "../components/MacroCard";
 import { MealSection } from "../components/MealSection";
 import { ProgressBar } from "../components/ProgressBar";
 import { type AuthIdentity, useAuth } from "../context/AuthContext";
+import { useFoodLogBackup } from "../context/FoodLogSyncContext";
 import { useFoodLogs } from "../context/FoodLogContext";
 import { useNutritionTargets } from "../context/NutritionTargetsContext";
 import {
@@ -65,10 +66,12 @@ export default function DashboardScreen() {
 
   const {
     foodLogs,
+    mealRevisions,
     deleteFoodLog,
     clearFoodLogsForDate,
     isFoodLogMutationPending,
   } = useFoodLogs();
+  const backup = useFoodLogBackup();
   const {
     nutritionTargets,
     hydrationState: targetsHydrationState,
@@ -540,6 +543,10 @@ export default function DashboardScreen() {
               mealType={mealType}
               foods={foodsByMeal[mealType]}
               onDeleteFood={handleDeleteFood}
+              moveOptions={backup.moveFood && {
+                move: backup.moveFood, revisions: mealRevisions,
+                pending: backup.pendingMealMoves, conflicts: backup.conflicts,
+              }}
               mutationPending={isFoodLogMutationPending}
             />
           ))

@@ -2,6 +2,20 @@ import { FoodLogSyncError, isRevision, parseServerFoodLog, sameFood, serverFood,
 import type { FoodLog } from "../../types/food";
 import { parseLocalDateKey } from "../../utils/date";
 import { nativeFoodLogCoordination, type FoodLogCoordination } from "./foodLogCoordination";
+import type { Json } from "../../types/database";
+
+export type PendingMealMove = { id: string; entryId: string; mealType: FoodLog["mealType"]; expectedRevision: number | null;
+  creationMutationId?: string; baseMeal?: FoodLog["mealType"];
+  outcome?: "applied" | "noop" | "conflict" | "missing" | "deleted" };
+export type FoodLogCompatibility = {
+  recovery: { sync: string | null; legacy: string | null; staged?: string }[];
+  retired: boolean;
+  v2Confirmed: boolean; legacyForbidden: boolean;
+  moves: PendingMealMove[];
+  conflicts: { operationId: string; entryId: string; kind: "revision" | "mutation" | "validation" | "identity" }[];
+  canonicalConflicts?: { entryId: string; row: ServerFoodLog; localOperation: FoodLogOperation }[];
+};
+export type FoodLogOperation = { id: string; entryId: string; kind: "create" | "delete"; payload?: Json };
 
 export type SyncEntry = { food: FoodLog; legacyId: string | null; server?: ServerFoodLog };
 export type FoodLogEnvelope = {
@@ -9,7 +23,8 @@ export type FoodLogEnvelope = {
   userId: string;
   entries: SyncEntry[];
   migration: { sourceKey: string; importedCount: number };
-  outbox: { id: string; entryId: string; kind: "create" | "delete" }[];
+  outbox: FoodLogOperation[];
+  compatibility?: FoodLogCompatibility;
   tombstones: string[];
   pull: { cursor: string | null; watermark?: number | null };
   acknowledgements?: { operationId: string; entryId: string }[];
@@ -34,7 +49,11 @@ export function validateFoodLog(value: unknown): asserts value is FoodLog {
 }
 export function visibleFoodLogs(envelope: FoodLogEnvelope): FoodLog[] {
   const deleted = new Set(envelope.tombstones);
-  return envelope.entries.filter(entry => !deleted.has(entry.food.id)).map(entry => entry.food);
+  return envelope.entries.filter(entry => !deleted.has(entry.food.id)).map(entry => {
+    const pending = envelope.compatibility?.moves.filter(move => move.entryId === entry.food.id &&
+      (!move.outcome || move.outcome === "conflict" || move.outcome === "missing")).at(-1);
+    return pending ? { ...entry.food, mealType: pending.mealType } : entry.food;
+  });
 }
 export function parseEnvelope(raw: string, userId: string): FoodLogEnvelope {
   const e = JSON.parse(raw) as FoodLogEnvelope;
@@ -70,8 +89,9 @@ export function parseEnvelope(raw: string, userId: string): FoodLogEnvelope {
     for (const receipt of e.acknowledgements) {
       const op = e.outbox.find(op => op.id === receipt?.operationId);
       const entry = e.entries.find(entry => entry.food.id === receipt?.entryId);
+      const server = entry?.server ?? e.compatibility?.canonicalConflicts?.find(c => c.entryId === receipt?.entryId)?.row;
       if (!receipt || acknowledged.has(receipt.operationId) || !op || op.entryId !== receipt.entryId ||
-          !entry?.server || (op.kind === "delete" && !entry.server.deleted_at)) throw new Error("Invalid acknowledgement");
+          !server || (op.kind === "delete" && !server.deleted_at)) throw new Error("Invalid acknowledgement");
       acknowledged.add(receipt.operationId);
     }
   }
